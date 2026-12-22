@@ -1,6 +1,6 @@
-import { PaintSim } from './sim.js';
+import { PaintSim, K } from './sim.js';
 import { PaintRenderer, SwatchMaker, BrushStroke } from './renderer.js';
-import { PAINTS, paintById, PRESETS, solveRecipe } from './paints.js';
+import { PAINTS, PRESETS } from './paints.js';
 import { randomTarget } from './tonos.js';
 import * as C from './color.js';
 
@@ -42,11 +42,11 @@ function layout() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   renderer.resizeCanvas(r.width, r.height, dpr);
   const scale = Math.min(0.65, 300 / Math.max(r.width, r.height));
-  renderer.k = scale / 0.65; renderer.bump = 14.6 * scale; // relieve y sombras iguales a cualquier resolución
+  renderer.k = K * scale / 0.65; renderer.bump = K * 14.6 * scale; // relieve y sombras iguales a cualquier resolución
   const W = Math.max(40, Math.round(r.width * scale)), H = Math.max(40, Math.round(r.height * scale));
   if (!sim) sim = new PaintSim(W, H);
   else if (W !== sim.W || H !== sim.H) sim.resizeTo(W, H);
-  if (renderer.W !== W || renderer.H !== H) renderer.setSimSize(W, H);
+  if (renderer.W !== sim.tw || renderer.H !== sim.th) renderer.setSimSize(sim.tw, sim.th);
   sim.markAll();
   requestRender();
 }
@@ -62,11 +62,10 @@ function frame(now) {
   if (state.anim) {
     if (state.anim(now)) state.anim = null;
   } else {
-    if (sim.settleLeft > 0 && !stroke) { sim.settle(); sim.settle(); } // la gota se asienta por su peso
     flushToScreen();
   }
   renderer.draw();
-  if (state.anim || sim.settleLeft > 0) requestRender();
+  if (state.anim) requestRender();
 }
 
 function flushToScreen() {
@@ -82,7 +81,7 @@ function toCell(e) {
 // ---------- Deshacer ----------
 function pushUndo() {
   state.undo.push({ snap: sim.snapshot(), counts: { ...state.counts } });
-  if (state.undo.length > 15) state.undo.shift();
+  if (state.undo.length > 12) state.undo.shift();
   $('#btnUndo').disabled = false;
 }
 function undo() {
@@ -188,7 +187,7 @@ const fmtParts = n => String(Math.round(n * 100) / 100);
 const dropPx = () => 2 * sim.radiusFor(state.amount) * inner.getBoundingClientRect().width / sim.W;
 
 function showGhost(paint) {
-  const d = dropPx() * 1.27; // la imagen trae aire alrededor de la gota
+  const d = dropPx() * 1.1; // la imagen trae aire alrededor de la gota
   ghost.style.width = ghost.style.height = d + 'px';
   ghost.style.margin = `${-d / 2}px 0 0 ${-d / 2}px`;
   ghost.innerHTML = `<img alt="" src="${paint.img}">`;
@@ -351,7 +350,7 @@ function paintStroke(rgbF, hex) {
 }
 
 // ---------- Mezclar solo ----------
-// Un pincel da vueltas sobre el montón, junta la pintura y la deja pareja.
+// Un pincel da vueltas sobre el montón con los mismos trazos que hace el dedo.
 $('#btnMix').addEventListener('click', () => {
   if (!sim || state.busy || stroke) return;
   const st = sim.stats();
@@ -359,11 +358,35 @@ $('#btnMix').addEventListener('click', () => {
   state.busy = true;
   pushUndo();
   haptic();
-  sim.settleLeft = 0;
-  const { W, H } = sim, target = sim.puddle(st.mass), b = sim.planHalf().bbox;
+  const { W, H, brush: br } = sim;
+  // círculo de trabajo: sobre el centro del montón y del tamaño que pide la cantidad
+  const rad = Math.min((Math.min(W, H) / 2 - br * 1.2) / 1.1, Math.max(sim.dollopR * 0.75, Math.sqrt(st.mass / 2) - br * 0.4));
+  const lim = rad * 1.05 + br * 0.75, edge = rad * 1.1 + br * 1.1;
+  const cx = Math.min(W - edge, Math.max(edge, st.cx)), cy = Math.min(H - edge, Math.max(edge, st.cy));
+  const dir = Math.random() < 0.5 ? 1 : -1, a0 = Math.random() * 6.28, turns = 7;
+  const pos = t => {
+    const th = t * Math.PI * 2 * turns, wave = 0.55 + 0.45 * Math.cos(th * 0.31);
+    const lap = Math.max(0, Math.min(1, (t - 0.56) / 0.06, (0.84 - t) / 0.06)); // una vuelta completa por la orilla
+    const a = a0 + dir * th, hand = 1 + 0.06 * Math.sin(2 * a + a0 * 3) + 0.04 * Math.sin(3 * a + a0 * 5); // contorno a mano
+    const r = rad * (wave + (1 - wave) * lap) * hand;
+    return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+  };
+  const f = C.latentToFloat(st.lat), view = canvas.getBoundingClientRect();
+  brush.style.setProperty('--tip', C.rgbToHex(f.map(v => v * 255)));
+  const place = t => { const [x, y] = pos(t); moveBrush(view.left + x * view.width / W, view.top + y * view.height / H, -56 + 9 * Math.sin(t * 34)); };
+  const steps = 190; // el trazo no depende de la velocidad del teléfono
+  let done = 0;
+  const advance = to => {
+    for (; done < to; done++) {
+      const t = (done + 1) / steps, u = Math.max(0, t - 0.1);
+      sim.moveStroke(...pos(t));
+      if (done % 2) sim.gather(st.lat, 0.09 * u, cx, cy, lim, 0.2 * Math.min(1, u * 3) * (t < 0.88 ? 1 : 0));
+    }
+  };
   const finish = () => {
-    sim.finger = null;
-    sim.converge(st.lat, 1, target, 1);
+    advance(steps);
+    sim.endStroke();
+    sim.gather(st.lat, 0.85, cx, cy, 1e6, 0); // queda una veta apenas perceptible, como a mano
     flushToScreen();
     brush.classList.remove('on');
     state.busy = false;
@@ -371,32 +394,16 @@ $('#btnMix').addEventListener('click', () => {
     afterChange();
     return true;
   };
-  if (calm) { finish(); requestRender(); return; }
-  const m = Math.min(W, H) * 0.44;
-  const far = Math.min(m, Math.max(W / 2 - b.x0, b.x1 - W / 2, H / 2 - b.y0, b.y1 - H / 2) - sim.brush * 0.5);
-  const near = Math.min(m, Math.max(sim.dollopR, Math.sqrt(st.mass / 1.32))) * 0.8;
-  const r = canvas.getBoundingClientRect(), dir = Math.random() < 0.5 ? 1 : -1, a0 = Math.random() * 6.28;
-  const pos = t => {
-    const th = a0 + dir * t * Math.PI * 2 * 5.5, s = Math.min(1, t * 1.6);
-    const rad = (Math.max(far, near) * (1 - s) + near * s) * (0.3 + 0.7 * Math.abs(Math.cos(th * 0.37)));
-    return [W / 2 + Math.cos(th) * rad, H / 2 + Math.sin(th) * rad];
-  };
-  const place = (x, y, t) => moveBrush(r.left + x * r.width / W, r.top + y * r.height / H, -56 + 9 * Math.sin(t * 34));
-  const f = C.latentToFloat(st.lat);
-  brush.style.setProperty('--tip', C.rgbToHex(f.map(v => v * 255)));
-  let last = 0;
   sim.beginStroke(...pos(0));
-  place(...pos(0), 0);
+  if (calm) { finish(); requestRender(); return; }
+  place(0);
   brush.classList.add('on');
-  const t0 = performance.now(), dur = 2400;
+  const t0 = performance.now(), dur = 2600;
   state.anim = now => {
     const t = Math.min(1, Math.max(0, (now - t0) / dur));
-    for (let k = 1; k <= 4; k++) sim.moveStroke(...pos(last + (t - last) * k / 4));
-    const dt = (t - last) * dur / 1000; last = t;
-    const ramp = Math.max(0, t - 0.12);
-    sim.converge(st.lat, 1 - Math.exp(-dt * ramp * 6), target, 1 - Math.exp(-dt * ramp * 7));
-    place(...pos(t), t);
     if (t >= 1) return finish();
+    advance(Math.floor(t * steps));
+    place(t);
     flushToScreen();
     return false;
   };
@@ -413,21 +420,6 @@ $('#btnDone').addEventListener('click', async () => {
   const hex = C.rgbToHex(f.map(v => v * 255));
   const lab = C.oklab(f);
   const pct = C.matchPercent(C.deltaE(lab, t.lab));
-  const mixed = sim.uniformity(st.lat) < 0.05;
-  const verdict = pct >= 96 ? '¡Perfecto!' : pct >= 90 ? 'Muy cerca' : pct >= 75 ? 'Cerca' : 'Aún lejos';
-  const notes = [];
-  if (!mixed) notes.push('Todavía se ven <b>colores separados</b>: la pincelada muestra cómo quedaría bien mezclada.');
-  const l0 = C.oklch(lab), lt = C.oklch(t.lab);
-  if (pct < 96) {
-    if (l0[0] < lt[0] - 0.04) notes.push('Tu mezcla quedó <b>más oscura</b> que el objetivo.');
-    else if (l0[0] > lt[0] + 0.04) notes.push('Tu mezcla quedó <b>más clara</b> que el objetivo.');
-    if (l0[1] < lt[1] - 0.03) notes.push('Le falta <b>intensidad</b>.');
-    else if (l0[1] > lt[1] + 0.04) notes.push('Quedó <b>demasiado intensa</b>.');
-    if (l0[1] > 0.03 && lt[1] > 0.03) {
-      let dh = l0[2] - lt[2]; if (dh > 180) dh -= 360; if (dh < -180) dh += 360;
-      if (Math.abs(dh) > 12) notes.push(`El tono se fue hacia el <b>${C.familyName(l0)}</b>.`);
-    }
-  }
   state.busy = true;
   haptic();
   await paintStroke(f, hex);
@@ -438,14 +430,9 @@ $('#btnDone').addEventListener('click', async () => {
       <div class="cmp" style="background:${t.hex};color:${inkFor(t.lab)}"><small>Objetivo</small><b>${t.name || ''} ${t.hex}</b></div>
       <div class="cmp" style="background:${hex};color:${inkFor(lab)}"><small>Tu mezcla</small><b>${hex}</b></div>
     </div>
-    <div class="score"><span class="big-pct" id="resPct">${pct}%</span><span class="verdict wait${pct >= 90 ? ' ok' : ''}">${verdict}</span></div>
-    ${notes.length ? `<p class="note reveal-in wait">${notes.join(' ')}</p>` : ''}
-    <div class="result-row">
-      <button class="nbtn" id="resRecipe">Ver receta</button>
-      <button class="nbtn primary" id="resNext">Otro color</button>
-    </div>`);
+    <div class="score"><span class="big-pct" id="resPct">${pct}%</span></div>
+    <button class="nbtn primary wide" id="resNext">Otro color</button>`);
   countUp($('#resPct'), pct);
-  $('#resRecipe').addEventListener('click', openRecipe);
   $('#resNext').addEventListener('click', () => {
     closeSheet($('#infoWrap'));
     if (state.mode === 'pick') openPicker(); else newRandom();
@@ -453,37 +440,15 @@ $('#btnDone').addEventListener('click', async () => {
 });
 
 function countUp(el, to) {
-  const reveal = () => { document.querySelectorAll('#infoBody .wait').forEach(n => n.classList.remove('wait')); if (to >= 96) haptic(); };
-  if (calm) return reveal();
+  if (calm) return;
   const t0 = performance.now() + 250, dur = 800;
   el.textContent = '0%';
   const step = now => {
     const u = Math.min(1, Math.max(0, (now - t0) / dur));
     el.textContent = Math.round(to * (1 - (1 - u) ** 3)) + '%';
-    if (u < 1) requestAnimationFrame(step); else reveal();
+    if (u < 1) requestAnimationFrame(step); else if (to >= 96) haptic();
   };
   requestAnimationFrame(step);
-}
-
-// ---------- Receta ----------
-function openRecipe() {
-  const t = state.target;
-  let recipe = t.recipe, quality = t.quality ?? null;
-  if (!recipe) {
-    const s = solveRecipe(t.hex);
-    recipe = s.recipe; quality = C.matchPercent(s.dE);
-    t.recipe = recipe; t.quality = quality;
-  }
-  openInfo('Receta', `
-    <div class="recipe-list blurred" id="recipeList">
-      ${recipe.map(([id, parts]) => {
-        const p = paintById[id];
-        return `<div class="recipe-item"><img alt="" src="${p.img}"><div><div class="ri-name">${p.name}</div><div class="ri-full">${p.full}</div></div>
-          <div class="ri-parts">${fmtParts(parts)}<small>${parts === 1 ? 'parte' : 'partes'}</small></div></div>`;
-      }).join('')}
-    </div>
-    <button class="nbtn primary wide" id="revealBtn" style="margin-top:16px">Mostrar receta</button>`);
-  $('#revealBtn').addEventListener('click', ev => { $('#recipeList').classList.remove('blurred'); ev.currentTarget.remove(); haptic(); });
 }
 
 // ---------- Partir ----------
@@ -493,7 +458,7 @@ $('#btnSplit').addEventListener('click', () => {
   if (!plan) return;
   state.busy = true;
   pushUndo();
-  sim.flush(); renderer.upload(sim.tex, 0, sim.H);
+  sim.flush(); renderer.upload(sim.tex, 0, sim.th);
   const line = $('#knifeLine');
   const W = sim.W, H = sim.H, b = plan.bbox;
   if (plan.axis === 'x') {
@@ -510,12 +475,13 @@ $('#btnSplit').addEventListener('click', () => {
     haptic();
     line.classList.remove('cut');
     const src = sim.tex.slice(), buf = new Float32Array(src.length);
+    const W = sim.tw, H = sim.th, cut = plan.cut * K;
     const size = plan.axis === 'x' ? W : H;
     const t0 = performance.now(), dur = 700;
     state.anim = now => {
       const t = Math.min(1, (now - t0) / dur);
       const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-      const keepOff = plan.shift * e, discOff = keepOff + e * size * 1.05;
+      const keepOff = plan.shift * K * e, discOff = keepOff + e * size * 1.05;
       buf.fill(0);
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
         const along = plan.axis === 'x' ? x : y;
@@ -526,7 +492,7 @@ $('#btnSplit').addEventListener('click', () => {
           for (let q = 0; q < 2; q++) {
             const si = s0 + q, w = q ? fr : 1 - fr;
             if (w <= 0 || si < 0 || si >= size) continue;
-            if (keep ? si >= plan.cut : si < plan.cut) continue;
+            if (keep ? si >= cut : si < cut) continue;
             const j = plan.axis === 'x' ? (y * W + si) * 4 : (si * W + x) * 4;
             buf[o] += src[j] * w; buf[o + 1] += src[j + 1] * w; buf[o + 2] += src[j + 2] * w; buf[o + 3] += src[j + 3] * w;
           }
@@ -557,8 +523,8 @@ function wipe() {
     state.busy = true;
     pushUndo();
     haptic();
-    sim.flush(); renderer.upload(sim.tex, 0, sim.H);
-    const W = sim.W, H = sim.H, W1 = W + 1;
+    sim.flush(); renderer.upload(sim.tex, 0, sim.th);
+    const W = sim.tw, H = sim.th, W1 = W + 1;
     const src = sim.tex.slice(), buf = new Float32Array(src.length);
     // sumas acumuladas por fila: permiten comprimir la pintura conservando la cantidad
     const P = new Float32Array(H * W1 * 4);
@@ -585,7 +551,7 @@ function wipe() {
       scr.style.transform = `translateX(${s * cssPer}px) rotate(-7deg)`;
       for (let y = 0; y < H; y++) {
         const xb = s + slope * (y - H / 2);
-        const w = 4 + 0.2 * Math.max(0, xb);
+        const w = 4 * K + 0.2 * Math.max(0, xb);
         for (let x = 0; x < W; x++) {
           const o = (y * W + x) * 4;
           if (x + 1 <= xb) { buf[o] = buf[o + 1] = buf[o + 2] = buf[o + 3] = 0; continue; }
@@ -673,7 +639,10 @@ function pkHex() { return pk.preset ? pk.preset.hex : C.rgbToHex(C.hsvToRgb(pk.h
 function syncPicker(fromInput = false) {
   const hex = pkHex();
   $('#pkPreview').style.background = hex;
-  $('#pkUseDot').style.background = hex;
+  // el botón y el contorno toman el color elegido; la tinta cambia para que se lea
+  const view = $('#pickView').style;
+  view.setProperty('--pick', hex);
+  view.setProperty('--pick-ink', inkFor(C.oklabHex(hex)));
   $('#pkUseText').textContent = pk.preset ? `Usar ${pk.preset.name}` : 'Usar este color';
   if (!fromInput) $('#pkHex').value = hex;
   const sv = $('#pkSV'), hb = $('#pkHue');

@@ -262,7 +262,7 @@ export class SwatchMaker {
       const hh = blob.data[i], o = i * 4;
       data[o] = rgbF[0] * hh; data[o + 1] = rgbF[1] * hh; data[o + 2] = rgbF[2] * hh; data[o + 3] = hh;
     }
-    this.render(data, N, N, px, px, 15, 1.5);
+    this.render(data, N, N, px, px, 8, 1.4);
     return this.canvas.toDataURL('image/png');
   }
 }
