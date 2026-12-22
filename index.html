@@ -42,6 +42,7 @@
 
     <section class="card target">
       <div class="t-swatch" id="tSwatch">
+        <canvas class="t-stroke" id="tStroke" aria-hidden="true"></canvas>
         <div class="t-label">
           <span class="eyebrow">Haz este color</span>
           <span class="hex" id="tHex">#——————</span>
@@ -55,29 +56,33 @@
         <canvas id="paint"></canvas>
         <div class="board-shade"></div>
         <svg class="knife" id="knife" viewBox="0 0 100 100" preserveAspectRatio="none"><line id="knifeLine" x1="0" y1="0" x2="0" y2="0"/></svg>
+        <div class="amount-ring" id="amountRing"></div>
         <div class="scraper" id="scraper"><span class="blade"></span><span class="handle"></span></div>
         <div class="empty-hint" id="emptyHint">
           <strong>Toca un color de abajo</strong>
-          <span>o déjalo presionado y arrástralo a donde quieras</span>
+          <span>o arrástralo a donde quieras</span>
         </div>
         <div class="toast" id="toast"></div>
       </div>
     </section>
 
     <nav class="card palette-card" aria-label="Pinturas">
-      <div class="palette" id="palette"></div>
-      <div class="dots" id="dots" aria-hidden="true"></div>
+      <div class="pal-row">
+        <button class="nbtn arrow" id="palPrev" aria-label="Colores anteriores"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg></button>
+        <div class="pal-view"><div class="palette" id="palette"></div></div>
+        <button class="nbtn arrow" id="palNext" aria-label="Más colores"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+      </div>
+      <label class="amount">
+        <svg class="drop s" viewBox="0 0 24 24"><path class="fill" d="M12 3s6.5 7 6.5 11.5a6.5 6.5 0 0 1-13 0C5.5 10 12 3 12 3Z"/></svg>
+        <input type="range" id="amount" min="0.25" max="2.5" step="0.25" value="1" aria-label="Cantidad de pintura de cada gota">
+        <svg class="drop l" viewBox="0 0 24 24"><path class="fill" d="M12 3s6.5 7 6.5 11.5a6.5 6.5 0 0 1-13 0C5.5 10 12 3 12 3Z"/></svg>
+      </label>
     </nav>
 
     <div class="actions">
-      <button class="nbtn big" id="btnSplit" disabled>
-        <svg viewBox="0 0 24 24"><path d="M3 21 15 9"/><path d="M15 9c2-2 4.5-4.5 6-6-1 3.5-2.5 7-5 9.5L14 14"/></svg>
-        Partir a la mitad
-      </button>
-      <button class="nbtn big primary" id="btnDone">
-        <svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
-        Listo
-      </button>
+      <button class="nbtn big" id="btnSplit" disabled>Partir</button>
+      <button class="nbtn big" id="btnMix" disabled>Mezclar</button>
+      <button class="nbtn big primary" id="btnDone">Listo</button>
     </div>
   </div>
 
@@ -118,6 +123,24 @@
   </div>
 
   <div class="ghost" id="ghost"></div>
+
+  <!-- pincel de las animaciones: la punta está en (0,0) -->
+  <div class="brush" id="brush" aria-hidden="true">
+    <svg viewBox="0 -60 730 120">
+      <defs>
+        <linearGradient id="bH" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D2F7D6"/><stop offset=".45" stop-color="#A6E4AD"/><stop offset="1" stop-color="#64B372"/></linearGradient>
+        <linearGradient id="bF" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F6F8F9"/><stop offset=".35" stop-color="#C6CBCF"/><stop offset=".7" stop-color="#8F969C"/><stop offset="1" stop-color="#D5DADD"/></linearGradient>
+        <linearGradient id="bB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7A563C"/><stop offset=".5" stop-color="#4A3122"/><stop offset="1" stop-color="#2E1E15"/></linearGradient>
+        <linearGradient id="bS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".28"/></linearGradient>
+      </defs>
+      <path fill="url(#bH)" d="M255 -30C330 -44 420 -34 690 -13 712 -11 718 0 718 0s-6 11-28 13C420 34 330 44 255 30Z"/>
+      <path fill="url(#bF)" d="M150 -45 262 -31v62L150 45c-12 0-16-12-16-45s4-45 16-45Z"/>
+      <path fill="none" stroke="#7F868C" stroke-opacity=".6" stroke-width="3" d="M176 -42v84M206 -38v76"/>
+      <path fill="url(#bB)" d="M146 -45C96 -50 40 -40 8 -24 0 -12 0 12 8 24c32 16 88 26 138 21Z"/>
+      <path class="tip" d="M92 -47C58 -45 28 -36 8 -24 0 -12 0 12 8 24c20 12 50 21 84 23C78 32 100 14 84 0 100 -14 78 -30 92 -47Z"/>
+      <path fill="url(#bS)" d="M146 -45C96 -50 40 -40 8 -24 0 -12 0 12 8 24c32 16 88 26 138 21Z"/>
+    </svg>
+  </div>
   <div class="nogl" id="nogl" hidden>Tu navegador no soporta WebGL2. Actualiza iOS a la versión 15 o más reciente.</div>
 
   <!-- Mezcla de pigmentos: Mixbox (c) 2022 Secret Weapons, CC BY-NC 4.0 (uso no comercial). Ver vendor/MIXBOX-LICENSE.txt -->

@@ -1,7 +1,7 @@
 // Service worker de ShirelApp: permite abrirla como app (también sin internet).
 // Estrategia "red primero": si hay conexión siempre carga la versión más nueva;
 // si no la hay, usa la copia guardada.
-const CACHE = 'shirelapp-v2';
+const CACHE = 'shirelapp-v3';
 const ASSETS = [
   './',
   'index.html',
@@ -12,6 +12,7 @@ const ASSETS = [
   'js/renderer.js',
   'js/paints.js',
   'js/color.js',
+  'js/tonos.js',
   'vendor/mixbox.js',
   'icon-180.png',
   'icon-512.png',
@@ -33,7 +34,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   e.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' }) // revalida siempre: que no se mezclen versiones
       .then(res => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
         return res;
