@@ -84,7 +84,8 @@ export function solveRecipe(targetHex) {
     for (let k = 0; k < 7; k++) mix[k] /= tot;
     const dE = deltaE(oklab(latentToFloat(mix)), tLab);
     // pequeña penalización por usar más pinturas (la guía: "evitar demasiados pigmentos")
-    const score = dE + (ids.length - 1) * 0.004;
+    // ... y por recetas de muchas partes, que son pesadas de preparar
+    const score = dE + (ids.length - 1) * 0.004 + tot * 0.0007;
     if (score < best.score || best.score === undefined) {
       best = { score, dE, recipe: ids.map((id, j) => [PAINTS[id].id, parts[j]]) };
     }
@@ -104,39 +105,4 @@ export function solveRecipe(targetHex) {
   const g = best.recipe.map(r => r[1]).reduce((x, y) => { while (y) [x, y] = [y, x % y]; return x; });
   best.recipe = best.recipe.map(([id, p]) => [id, p / g]).sort((x, y) => y[1] - x[1]);
   return best;
-}
-
-// Color aleatorio alcanzable y con sentido: nunca blanco, negro ni gris.
-// Se arma con 1-2 pinturas de color (+ a veces blanco para aclarar o una pizca de
-// negro para sombrear) y se exige que tenga tono claro y luminosidad media.
-const CHROMATIC = ['rojo', 'amarillo', 'azul', 'magenta', 'limon', 'ftalo', 'ultramar', 'verde', 'ocre', 'cafe'];
-let lastRandom = null;
-export function randomTarget() {
-  const prev = lastRandom;
-  for (let tries = 0; tries < 400; tries++) {
-    const k = Math.random() < 0.65 ? 2 : 1;
-    const picks = [];
-    while (picks.length < k) {
-      const id = CHROMATIC[(Math.random() * CHROMATIC.length) | 0];
-      if (!picks.includes(id)) picks.push(id);
-    }
-    const recipe = picks.map(id => [id, 1 + ((Math.random() * 3) | 0)]);
-    const extra = Math.random();
-    if (extra < 0.5) recipe.push(['blanco', 1 + ((Math.random() * 3) | 0)]);        // tinte
-    else if (extra < 0.62 && recipe.some(r => r[1] >= 2)) recipe.push(['negro', 1]); // sombra
-    const g = recipe.map(r => r[1]).reduce((x, y) => { while (y) [x, y] = [y, x % y]; return x; });
-    const simple = recipe.map(([id, p]) => [id, p / g]);
-    const hex = recipeHex(simple);
-    const c = hexToRgb(hex);
-    const lab = oklab([c[0] / 255, c[1] / 255, c[2] / 255]);
-    const L = lab[0], C = Math.hypot(lab[1], lab[2]);
-    if (L < 0.42 || L > 0.87) continue;   // ni casi negro ni casi blanco
-    if (C < 0.075) continue;              // nada grisáceo: que se note el color
-    // no repetir un tubo tal cual ni algo muy parecido al color anterior
-    if (PAINTS.some(p => deltaE(oklab(p.rgb.map(v => v / 255)), lab) < 0.05)) continue;
-    if (prev && deltaE(prev, lab) < 0.16) continue;
-    lastRandom = lab;
-    return { hex, recipe: simple.sort((x, y) => y[1] - x[1]), name: 'Color sorpresa' };
-  }
-  return { hex: PRESETS[0].hex, recipe: PRESETS[0].recipe, name: PRESETS[0].name };
 }

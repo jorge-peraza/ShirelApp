@@ -1,4 +1,4 @@
-import { makeCoil } from './sim.js';
+import { makeBlob } from './sim.js';
 
 // Render WebGL2 de la pintura: relieve (normales a partir del espesor),
 // brillo de acrílico húmedo, oclusión en los surcos y sombra sobre la paleta.
@@ -21,6 +21,7 @@ uniform float uBump;
 uniform float uBgOn;
 uniform float uCanvas;
 uniform float uDpr;
+uniform float uK;   // celdas por px respecto a la referencia: mantiene sombras y grano del mismo tamaño
 in vec2 vUv;
 out vec4 outColor;
 
@@ -77,11 +78,11 @@ void main(){
   float e = 0.7;
   float hx = (Hc(uv + vec2(tx.x*e, 0.0)) - Hc(uv - vec2(tx.x*e, 0.0))) / (2.0*e);
   float hy = (Hc(uv + vec2(0.0, tx.y*e)) - Hc(uv - vec2(0.0, tx.y*e))) / (2.0*e);
-  vec2 cellP = uv * uSim;
+  vec2 cellP = uv * uSim / uK;
   // micro textura de la película de pintura
   float cov = 1.0 - exp(-h * 95.0);
-  vec2 micro = (vec2(vnoise(cellP * 2.3) - 0.5, vnoise(cellP * 2.3 + 17.0) - 0.5) * 0.12
-             + vec2(vnoise(cellP * 7.0) - 0.5, vnoise(cellP * 7.0 + 31.0) - 0.5) * 0.07) * cov;
+  vec2 micro = (vec2(vnoise(cellP * 2.3) - 0.5, vnoise(cellP * 2.3 + 17.0) - 0.5) * 0.045
+             + vec2(vnoise(cellP * 7.0) - 0.5, vnoise(cellP * 7.0 + 31.0) - 0.5) * 0.02) * cov;
   // relieve de la tela (en px CSS de pantalla)
   vec2 nc = vec2(0.0);
   if (uCanvas > 0.5) {
@@ -98,28 +99,34 @@ void main(){
   vec3 V = vec3(0.0, 0.0, 1.0);
 
   // oclusión: lo que está más bajo que su entorno recibe menos luz
-  float hb = 0.25 * (Hl(uv + tx*vec2(3.0, 3.0)) + Hl(uv + tx*vec2(-3.0, 3.0)) + Hl(uv + tx*vec2(3.0, -3.0)) + Hl(uv + tx*vec2(-3.0, -3.0)));
-  float ao = 1.0 - clamp((hb - h) * uBump * 0.11, 0.0, 0.32);
+  vec2 ax = tx * 3.0 * uK;
+  float hb = 0.25 * (Hl(uv + ax) + Hl(uv + ax*vec2(-1.0, 1.0)) + Hl(uv + ax*vec2(1.0, -1.0)) + Hl(uv - ax));
+  float ao = 1.0 - clamp((hb - h) * uBump / uK * 0.13, 0.0, 0.42);
 
   // sombra proyectada hacia abajo-derecha
   vec2 ld = normalize(L.xy);
   float tanE = L.z / length(L.xy);
   float sh = 0.0;
   for (int k = 1; k <= 6; k++){
-    float d = float(k) * 1.7;
+    float d = float(k) * 1.9 * uK;
     float hs = Hl(uv + ld * tx * d);
-    sh = max(sh, smoothstep(0.0, 3.0, (hs - h) * uBump - d * tanE));
+    sh = max(sh, smoothstep(0.0, 3.0 * uK, (hs - h) * uBump - d * tanE));
   }
 
   // pintura
-  vec3 alb = toLin(col) * (0.975 + 0.05 * vnoise(cellP * 3.1));
+  vec3 alb = toLin(col) * (0.985 + 0.03 * vnoise(cellP * 3.1));
   float ndl = max(dot(n, L), 0.0);
   float ndl2 = max(dot(n, L2), 0.0);
   vec3 lit = alb * (0.30 + 0.86 * ndl * (1.0 - sh * 0.55) + 0.10 * ndl2) * ao;
   vec3 Hh = normalize(L + V);
   float nh = max(dot(n, Hh), 0.0);
   // acabado satinado del acrílico: brillo suave y amplio, no "mojado" como salsa
-  float spec = pow(nh, 34.0) * 0.16 + pow(nh, 9.0) * 0.035;
+  float spec = pow(nh, 30.0) * 0.12 + pow(nh, 8.0) * 0.035;
+  // reflejo de una ventana: es lo que hace que la pintura fresca se lea como pintura
+  vec3 Rf = reflect(-V, n);
+  vec2 wq = mat2(0.76, 0.65, -0.65, 0.76) * (Rf.xy - vec2(-0.50, -0.60));
+  float win = smoothstep(0.25, 0.13, abs(wq.x)) * smoothstep(0.17, 0.08, abs(wq.y));
+  spec += win * 0.16;
   float fres = pow(1.0 - max(n.z, 0.0), 3.0);
   vec2 nd = n.xy / max(length(n.xy), 1e-4);
   float rim = fres * max(dot(nd, ld), 0.0) * 0.12;
@@ -135,7 +142,7 @@ void main(){
   }
   bg *= 1.0 - sh * 0.32;
 
-  float a = cov * smoothstep(0.004, 0.016, h);
+  float a = smoothstep(0.012, 0.060, h); // umbral alto: el contorno sale liso y no en escalones
   if (uBgOn > 0.5) {
     outColor = vec4(toSrgb(mix(bg, paint, a)), 1.0);
   } else {
@@ -171,9 +178,10 @@ export class PaintRenderer {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.u = {};
-    for (const n of ['uTex', 'uSim', 'uRes', 'uBg', 'uBump', 'uBgOn', 'uCanvas', 'uDpr']) this.u[n] = gl.getUniformLocation(prog, n);
+    for (const n of ['uTex', 'uSim', 'uRes', 'uBg', 'uBump', 'uBgOn', 'uCanvas', 'uDpr', 'uK']) this.u[n] = gl.getUniformLocation(prog, n);
     this.canvasTex = 0;
     this.dpr = 1;
+    this.k = 1;
     this.tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -221,38 +229,90 @@ export class PaintRenderer {
     gl.uniform1f(this.u.uBgOn, this.bgOn);
     gl.uniform1f(this.u.uCanvas, this.canvasTex);
     gl.uniform1f(this.u.uDpr, this.dpr);
+    gl.uniform1f(this.u.uK, this.k);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }
 
-// Genera imágenes de muestras de pintura (cuadrito del objetivo y botes de la paleta)
-// con el mismo render, para que se vean como pintura real.
+// Dibuja pintura fuera del lienzo con el mismo render: los botes de la paleta
+// y la pincelada que se compara contra el color objetivo.
 export class SwatchMaker {
   constructor() {
     this.canvas = document.createElement('canvas');
     this.r = new PaintRenderer(this.canvas, { preserve: true, alpha: true });
+    this.r.bgOn = 0;
   }
 
-  // Bote de la paleta: cordón de pintura enrollado, color puro.
-  make(rgbF, tintF, px = 160, bg = [0.91, 0.906, 0.89]) {
-    const N = 64;
-    const data = new Float32Array(N * N * 4);
-    let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
-    const coil = makeCoil(N * 0.5, N * 0.5, N * 0.42, rnd);
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const hh = coil.at(x, y);
-      const col = rgbF;
-      const i = (y * N + x) * 4;
-      data[i] = col[0] * hh; data[i + 1] = col[1] * hh; data[i + 2] = col[2] * hh; data[i + 3] = hh;
-    }
+  render(data, W, H, pxW, pxH, bump, k) {
     const r = this.r;
-    r.bg = bg;
-    r.bgOn = 0;
-    r.bump = 5;
-    r.setSimSize(N, N);
-    r.upload(data, 0, N);
-    this.canvas.width = px; this.canvas.height = px;
+    if (r.W !== W || r.H !== H) r.setSimSize(W, H);
+    r.bump = bump; r.k = k;
+    r.upload(data, 0, H);
+    if (this.canvas.width !== pxW || this.canvas.height !== pxH) { this.canvas.width = pxW; this.canvas.height = pxH; }
     r.draw();
+  }
+
+  // Bote de la paleta: una gota recién servida (cada color con su propia forma).
+  make(rgbF, seed, px = 160) {
+    let s = 7919 * (seed + 3); const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 5; i++) rnd();
+    const blob = makeBlob(38, rnd), N = blob.n;
+    const data = new Float32Array(N * N * 4);
+    for (let i = 0; i < N * N; i++) {
+      const hh = blob.data[i], o = i * 4;
+      data[o] = rgbF[0] * hh; data[o + 1] = rgbF[1] * hh; data[o + 2] = rgbF[2] * hh; data[o + 3] = hh;
+    }
+    this.render(data, N, N, px, px, 15, 1.5);
     return this.canvas.toDataURL('image/png');
+  }
+}
+
+// Pincelada horizontal: cerdas con carga desigual, crestas en las orillas, pintura
+// amontonada delante del pincel y final seco donde se acaba la carga.
+export class BrushStroke {
+  constructor(maker, rgbF, cssW, cssH) {
+    this.maker = maker; this.rgb = rgbF; this.cssW = cssW; this.cssH = cssH;
+    const s = Math.min(1, 360 / cssW), W = this.W = Math.round(cssW * s), H = this.H = Math.round(cssH * s);
+    this.data = new Float32Array(W * H * 4);
+    this.field = new Float32Array(W * H);
+    this.lag = new Float32Array(W * H);
+    const noise = n => { const a = Array.from({ length: n + 2 }, Math.random); return v => { const p = Math.min(n, Math.max(0, v * n)), i = Math.floor(p), f = p - i, t = f * f * (3 - 2 * f); return a[i] + (a[i + 1] - a[i]) * t; }; };
+    const coarse = noise(9), fine = noise(46), dry = noise(60), start = noise(16), end = noise(22), wob = noise(5), wid = noise(7);
+    const hw = H * 0.29;
+    for (let x = 0; x < W; x++) {
+      const u = x / W, cy = this.centerY(u) * H, w = hw * (0.95 + 0.1 * wid(u));
+      const load = 1 - Math.max(0, (u - 0.55) / 0.45); // se va acabando la pintura
+      for (let y = 0; y < H; y++) {
+        const v = (y - cy) / w, av = Math.abs(v), i = y * W + x;
+        this.lag[i] = v * v * W * 0.022 + fine((v + 1) / 2) * W * 0.012;
+        if (av >= 1) continue;
+        const q = (v + 1) / 2;
+        const x0 = W * (0.045 + 0.035 * start(q) + 0.03 * v * v), x1 = W * (0.955 - 0.10 * end(q) - 0.035 * v * v);
+        if (x < x0 || x > x1) continue;
+        let hh = 0.30 * Math.pow(1 - av ** 7, 0.6) * (0.42 + 0.34 * coarse(q) + 0.42 * fine(q)) * (0.9 + 0.2 * wob(u));
+        hh += 0.13 * Math.exp(-(((av - 0.88) / 0.07) ** 2)) * load;
+        hh *= Math.min(1, (x - x0) / 3) * Math.min(1, (x1 - x) / 3);
+        const gap = dry((q + 0.002 * Math.sin(u * 30)) % 1); // cerdas sin pintura al final
+        if (load < 1) hh *= Math.min(1, Math.max(0, (load + 0.42 - gap * 0.95) * 5));
+        this.field[i] = hh;
+      }
+    }
+  }
+
+  centerY(u) { return 0.60 - 0.035 * Math.sin(u * Math.PI * 1.1 + 0.2); }
+
+  // t = avance del pincel 0..1; pinta en el canvas 2D recibido
+  draw(ctx, t) {
+    const { W, H, data, field, lag, rgb } = this, X = t * W, done = t >= 1;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x, o = i * 4, back = X - lag[i] - x;
+      let hh = done || back > 0 ? field[i] : 0;
+      if (hh > 0 && !done) hh += 0.22 * Math.exp(-back / 4); // rollo delante del pincel
+      data[o] = rgb[0] * hh; data[o + 1] = rgb[1] * hh; data[o + 2] = rgb[2] * hh; data[o + 3] = hh;
+    }
+    const c = ctx.canvas;
+    this.maker.render(data, W, H, c.width, c.height, 11, 1.3);
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(this.maker.canvas, 0, 0);
   }
 }
