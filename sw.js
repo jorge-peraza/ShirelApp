@@ -1,7 +1,7 @@
 // Service worker de ShirelApp: permite abrirla como app (también sin internet).
 // Estrategia "red primero": si hay conexión siempre carga la versión más nueva;
 // si no la hay, usa la copia guardada.
-const CACHE = 'shirelapp-v3';
+const CACHE = 'shirelapp-v6';
 const ASSETS = [
   './',
   'index.html',
@@ -14,6 +14,7 @@ const ASSETS = [
   'js/color.js',
   'js/tonos.js',
   'vendor/mixbox.js',
+  'fonts/nunito.woff2',
   'icon-180.png',
   'icon-512.png',
 ];
