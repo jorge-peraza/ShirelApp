@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "ShirelApp",
+  "short_name": "ShirelApp",
+  "description": "Practica mezclas de pintura acrílica con el dedo.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#DCDFDB",
+  "theme_color": "#DCDFDB",
+  "icons": [
+    { "src": "icon-180.png", "sizes": "180x180", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
